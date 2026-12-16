@@ -1,5 +1,6 @@
 name: Build macOS plugin
 
+# Runs on every push, and can also be started by hand from the "Actions" tab.
 on:
   push:
   workflow_dispatch:
@@ -29,9 +30,12 @@ jobs:
           mkdir -p FoundryBusComp
           cp -R "$ART/AU/Foundry Bus Comp.component" FoundryBusComp/
           cp -R "$ART/VST3/Foundry Bus Comp.vst3" FoundryBusComp/
+          # "Ad-hoc" signature: free, no Apple account needed. Lets macOS load the plugin
+          # (you still have to clear the download quarantine once, see README).
           codesign --force --deep --sign - "FoundryBusComp/Foundry Bus Comp.component"
           codesign --force --deep --sign - "FoundryBusComp/Foundry Bus Comp.vst3"
           cp README.md FoundryBusComp/README.md
+          # zip with ditto so the plugin bundles survive the download intact
           ditto -c -k --sequesterRsrc --keepParent FoundryBusComp FoundryBusComp-macOS.zip
 
       - name: Check the AU with Apple's validator (auval)
@@ -47,5 +51,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           path: FoundryBusComp-macOS.zip
-          archive: false
+          archive: false   # upload the zip as-is, so you don't get a zip inside a zip
           if-no-files-found: error
