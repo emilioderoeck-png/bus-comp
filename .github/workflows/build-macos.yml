@@ -1,1 +1,51 @@
+name: Build macOS plugin
 
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Configure (downloads JUCE)
+        run: |
+          cmake -B build -G Xcode \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+
+      - name: Build AU + VST3 (Release)
+        run: cmake --build build --config Release --parallel 4 -- -quiet
+
+      - name: Collect and sign the plugins
+        run: |
+          set -e
+          ART="build/FoundryBusComp_artefacts/Release"
+          mkdir -p FoundryBusComp
+          cp -R "$ART/AU/Foundry Bus Comp.component" FoundryBusComp/
+          cp -R "$ART/VST3/Foundry Bus Comp.vst3" FoundryBusComp/
+          codesign --force --deep --sign - "FoundryBusComp/Foundry Bus Comp.component"
+          codesign --force --deep --sign - "FoundryBusComp/Foundry Bus Comp.vst3"
+          cp README.md FoundryBusComp/README.md
+          ditto -c -k --sequesterRsrc --keepParent FoundryBusComp FoundryBusComp-macOS.zip
+
+      - name: Check the AU with Apple's validator (auval)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "FoundryBusComp/Foundry Bus Comp.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 2
+          auval -v aufx Fbc1 Fndy
+
+      - name: Upload the download
+        uses: actions/upload-artifact@v7
+        with:
+          path: FoundryBusComp-macOS.zip
+          archive: false
+          if-no-files-found: error
