@@ -1,61 +1,73 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
-#include "CompressorEngine.h"
+#include <cmath>
 
 namespace ParamIDs
 {
+    // Unchanged since version 1, so saved projects and automation still line up.
     inline constexpr const char* threshold = "threshold";
     inline constexpr const char* makeup    = "makeup";
-    inline constexpr const char* attack    = "attack";
-    inline constexpr const char* release   = "release";
-    inline constexpr const char* ratio     = "ratio";
     inline constexpr const char* mix       = "mix";
     inline constexpr const char* analog    = "analog";
     inline constexpr const char* compIn    = "compin";
     inline constexpr const char* hpf       = "schpf";
+
+    // Version 2: stepped switches like the hardware. New IDs, see migrateState().
+    inline constexpr const char* attack  = "attackSw";
+    inline constexpr const char* release = "releaseSw";
+    inline constexpr const char* ratio   = "ratioSw";
 }
 
-/** Sidechain high-pass positions (Hz, 0 = off), as listed for the later 500-series module. */
-inline const juce::StringArray& hpfChoices()
+inline constexpr int currentStateVersion = 2;
+
+inline const juce::StringArray& attackChoices()  { static const juce::StringArray c { "0.1", "0.3", "1", "3", "10", "30" }; return c; }
+inline const juce::StringArray& releaseChoices() { static const juce::StringArray c { "0.1", "0.3", "0.6", "1.2", "AUTO" }; return c; }
+inline const juce::StringArray& ratioChoices()   { static const juce::StringArray c { "2", "4", "10" }; return c; }
+inline const juce::StringArray& hpfChoices()     { static const juce::StringArray c { "OFF", "30", "60", "106", "125", "185" }; return c; }
+
+inline double hpfIndexToHz (int index)
 {
-    static const juce::StringArray c { "OFF", "30", "60", "105", "125", "185" };
-    return c;
+    return index <= 0 ? 0.0 : hpfChoices()[index].getDoubleValue();
 }
 
-inline float hpfIndexToHz (int index)
+/** Index of the switch position closest to an old continuous value (on a log scale). */
+inline int nearestPosition (const juce::StringArray& positions, int count, double value)
 {
-    return index <= 0 ? 0.0f : hpfChoices()[index].getFloatValue();
+    int best = 0;
+    double bestDistance = 1.0e30;
+
+    for (int i = 0; i < count; ++i)
+    {
+        const double d = std::abs (std::log (juce::jmax (1.0e-3, value) / positions[i].getDoubleValue()));
+        if (d < bestDistance) { best = i; bestDistance = d; }
+    }
+
+    return best;
 }
 
-/** A range that moves logarithmically, so short times get as much knob travel as long ones. */
-inline juce::NormalisableRange<float> makeLogRange (float minValue, float maxValue)
+/** Sessions saved by version 1 had continuous attack, release and ratio knobs. */
+inline void migrateState (juce::XmlElement& state)
 {
-    return { minValue, maxValue,
-             [] (float start, float end, float t)  { return start * std::pow (end / start, t); },
-             [] (float start, float end, float v)  { return std::log (v / start) / std::log (end / start); },
-             [] (float start, float end, float v)  { return juce::jlimit (start, end, v); } };
-}
+    if (state.getIntAttribute ("stateVersion", 1) >= currentStateVersion)
+        return;
 
-/** Release: 0.1 s .. 1.2 s (logarithmic) over most of the travel, then an AUTO
-    position at the end, like the last step of the hardware's release switch. */
-inline juce::NormalisableRange<float> makeReleaseRange()
-{
-    constexpr float lo = 0.1f, hi = 1.2f, autoV = CompressorEngine::autoReleaseValue;
-    constexpr float autoStart = 0.9f;   // last 10 % of the knob is AUTO
+    const auto add = [&state] (const char* id, int index)
+    {
+        auto* p = state.createNewChildElement ("PARAM");
+        p->setAttribute ("id", id);
+        p->setAttribute ("value", (double) index);
+    };
 
-    return { lo, autoV,
-             [=] (float, float, float t)
-             {
-                 return t >= autoStart ? autoV : lo * std::pow (hi / lo, t / autoStart);
-             },
-             [=] (float, float, float v)
-             {
-                 return v > hi + 0.01f ? 1.0f
-                                       : autoStart * std::log (juce::jlimit (lo, hi, v) / lo) / std::log (hi / lo);
-             },
-             [=] (float, float, float v)
-             {
-                 return v > 0.5f * (hi + autoV) ? autoV : juce::jlimit (lo, hi, v);
-             } };
+    for (auto* child = state.getFirstChildElement(); child != nullptr; child = child->getNextElement())
+    {
+        const auto id = child->getStringAttribute ("id");
+        const double v = child->getDoubleAttribute ("value");
+
+        if (id == "attack")        add (ParamIDs::attack, nearestPosition (attackChoices(), 6, v));
+        else if (id == "release")  add (ParamIDs::release, v >= 1.25 ? 4 : nearestPosition (releaseChoices(), 4, v));
+        else if (id == "ratio")    add (ParamIDs::ratio, nearestPosition (ratioChoices(), 3, v));
+    }
+
+    state.setAttribute ("stateVersion", currentStateVersion);
 }

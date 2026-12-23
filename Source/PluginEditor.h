@@ -2,88 +2,42 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
-#include "FoundryLookAndFeel.h"
+#include "PanelLookAndFeel.h"
 
-/** Fixed design size of the faceplate. The window can be scaled up/down from this. */
+/** Everything is laid out at this size; the window scales it. */
 namespace Layout
 {
-    constexpr int width  = 880;
-    constexpr int height = 470;
-    constexpr int headerHeight = 56;
-
-    inline juce::Rectangle<float> meter()        { return { 32.0f, 80.0f, 264.0f, 196.0f }; }
-    inline juce::Rectangle<float> inSwitch()     { return { 124.0f, 318.0f, 80.0f, 118.0f }; }
-    inline juce::Rectangle<float> analogSwitch() { return { 214.0f, 318.0f, 80.0f, 118.0f }; }
-    inline juce::Point<float>     hpfCentre()    { return { 74.0f, 382.0f }; }
-    constexpr float hpfRadius = 21.0f;
-
-    inline juce::Rectangle<float> knobCell (int index)
-    {
-        const float x0 = 326.0f, y0 = 64.0f;
-        const float w  = (width - x0 - 18.0f) / 3.0f, h = 196.0f;
-        return { x0 + (float) (index % 3) * w, y0 + (float) (index / 3) * h, w, h };
-    }
-
-    inline juce::Point<float> knobCentre (int index)
-    {
-        const auto cell = knobCell (index);
-        return { cell.getCentreX(), cell.getY() + 102.0f };
-    }
-
-    constexpr float knobRadius = 48.0f;
+    inline constexpr int width = 440, height = 780;
 }
 
 //==============================================================================
-/** Static parts of the faceplate: metal, screws, engravings, scales. Cached as an image. */
-class FacePlate final : public juce::Component
+/** Metal, engravings, scales and screws. Drawn once into an image. */
+class Faceplate final : public juce::Component
 {
 public:
-    explicit FacePlate (juce::AudioProcessorValueTreeState&);
+    Faceplate()                             { setInterceptsMouseClicks (false, false); setOpaque (true); }
     void paint (juce::Graphics&) override;
 
 private:
-    juce::AudioProcessorValueTreeState& apvts;
-    juce::Image brushed;
+    void render (juce::Image&, float scale);
+    juce::Image cache;
 };
 
 //==============================================================================
-/** Needle meter showing gain reduction (a guess at a useful extra). */
+/** Moving-coil gain reduction meter, 0..20 dB linear. */
 class GainReductionMeter final : public juce::Component, private juce::Timer
 {
 public:
     explicit GainReductionMeter (BusCompProcessor&);
     void paint (juce::Graphics&) override;
+    void tick()                             { timerCallback(); }
 
 private:
     void timerCallback() override;
-    static float toNormalised (float grDb);
 
     BusCompProcessor& processor;
-    float needle = 0.0f, velocity = 0.0f, paintedDb = -1.0f;   // moving-coil needle state (dB)
-};
-
-//==============================================================================
-/** Bat-handle toggle switch with a jewel pilot lamp above it (used for IN and ANALOG). */
-class ToggleSwitch final : public juce::Button
-{
-public:
-    ToggleSwitch (const juce::String& name, juce::Colour lampColour, const juce::String& tooltip);
-    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
-
-private:
-    juce::Colour lamp;
-};
-
-//==============================================================================
-/** Small inset window under each knob showing the exact value. */
-class ValueReadout final : public juce::Component
-{
-public:
-    void setText (const juce::String& t)    { if (t != text) { text = t; repaint(); } }
-    void paint (juce::Graphics&) override;
-
-private:
-    juce::String text;
+    float needle = 0.0f, velocity = 0.0f, shown = -1.0f;
+    bool lit = true;
 };
 
 //==============================================================================
@@ -97,24 +51,18 @@ public:
     void resized() override;
 
 private:
-    struct Knob
-    {
-        juce::Slider slider;
-        ValueReadout readout;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-    };
+    using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
 
-    BusCompProcessor& processorRef;
-    FoundryLookAndFeel lookAndFeel;
-
-    juce::Component content;          // everything lives here at design size, then gets scaled
-    FacePlate facePlate;
+    PanelLookAndFeel lookAndFeel;
+    juce::Component content;
+    Faceplate faceplate;
     GainReductionMeter meter;
-    ToggleSwitch inSwitch, analogSwitch;
-    juce::Slider hpfKnob;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> inAttachment, analogAttachment;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> hpfAttachment;
-    std::array<Knob, 6> knobs;
+
+    std::array<juce::Slider, 7> knobs;
+    std::array<std::unique_ptr<SliderAttachment>, 7> knobAttachments;
+    juce::ToggleButton inButton { "IN" }, analogButton { "ANALOG" };
+    std::unique_ptr<ButtonAttachment> inAttachment, analogAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BusCompEditor)
 };

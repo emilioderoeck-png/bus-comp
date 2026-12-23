@@ -18,10 +18,14 @@ jobs:
         run: |
           cmake -B build -G Xcode \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DFBC_BUILD_TESTS=ON
 
       - name: Build AU + VST3 (Release)
         run: cmake --build build --config Release --parallel 4 -- -quiet
+
+      - name: Test the compressor
+        run: ctest --test-dir build -C Release --output-on-failure
 
       - name: Collect and sign the plugins
         run: |
@@ -39,7 +43,6 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent FoundryBusComp FoundryBusComp-macOS.zip
 
       - name: Check the AU with Apple's validator (auval)
-        continue-on-error: true
         run: |
           mkdir -p ~/Library/Audio/Plug-Ins/Components
           cp -R "FoundryBusComp/Foundry Bus Comp.component" ~/Library/Audio/Plug-Ins/Components/
